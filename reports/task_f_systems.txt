@@ -1,0 +1,16 @@
+PART F SUMMARY: SYSTEM DEPENDENCIES, FAILURE CHECKS & TRADE-OFFS
+Device: cuda | GPU: NVIDIA GeForce RTX 4050 Laptop GPU | VRAM: 6140.5 MB
+
+Pipeline Dependencies:
+  Data/Splits -> ResNet18 Training (weighted CE) -> Checkpoint -> Calibration/Referral (Task E) -> Triage Decision
+
+One-Mistake Failure Checks:
+  [PASS] Checkpoint exists: C:\Users\Shahzeb\PycharmProjects\SkinLesionTriage\models\resnet18_ham10000.pt
+  [PASS] Softmax probabilities sum to 1.0 in eval mode
+  [INFO] Output shift between standard tensor and raw [0,1] tensor: max_diff=0.3433
+  [PASS] Task E report present: C:\Users\Shahzeb\PycharmProjects\SkinLesionTriage\reports\task_e_simple.txt
+
+Key Trade-Offs:
+  - Higher confidence referral threshold raises kept accuracy but increases human referral load.
+  - Tempered class weighting balances minority classes without destabilizing short training.
+  - ResNet18 balances training speed and accuracy on local GPU hardware.

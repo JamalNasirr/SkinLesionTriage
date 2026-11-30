@@ -1,0 +1,230 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, shapes.geometric}
+
+\begin{document}
+
+\title{Reliable Skin-Lesion Triage from Dermoscopic Images and Patient Metadata: A Leakage-Safe, Uncertainty-Aware Study on HAM10000}
+
+\author{
+\IEEEauthorblockN{Jamal Nasir (Roll No: 23i-6196) and Shahzeb Niaz (Roll No: 22i-2152)}
+\IEEEauthorblockA{Department of Artificial Intelligence, National University of Computer and Emerging Sciences (NUCES), Islamabad\\
+Course: AI4003 Applied Machine Learning (CEP) \quad Date: November 27, 2026}
+}
+
+\maketitle
+
+\begin{abstract}
+Clinics rarely have enough dermatologists to check every skin spot, so an automated screening tool can help general practitioners decide who needs a specialist visit. Still, building one for a real clinic is tricky because missing a cancer is much worse than a false alarm, doctors can only see a limited number of referrals, patient details are sometimes left blank, and clinic PCs usually do not have GPUs. In this project, we built and tested a skin-lesion triage prototype on the HAM10000 dataset (10,015 images across 7,470 unique lesions). We grouped all splits by \texttt{lesion\_id} so images of the same mole never appear in both training and testing, then compared a metadata-only Random Forest, an image-only ResNet-18, and a multimodal fusion network. We also tested whether tempered class weighting ($p=0.5$) handles rare classes better than unweighted training ($p=0.0$) or full inverse-frequency weights ($p=1.0$). Our final locked ResNet-18 checkpoint (42.73~MiB, 14.18~ms per image on CPU) reaches 79.84\% test accuracy and 0.6122 Macro-F1 with a low calibration error (ECE = 0.0368). Picking a 0.65 confidence cutoff on validation data defers 20.22\% of uncertain cases to a doctor, pushing accuracy on the remaining cases up to 88.07\% and catching 78.80\% of high-concern lesions. We also tested expected clinical costs for $r \in \{5, 10, 20, 50\}$, lighting shifts, Grad-CAM heatmaps, and wrapped the final model in a CPU-only Streamlit app.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Skin-lesion triage, HAM10000, data leakage, probability calibration, selective prediction, Grad-CAM, class imbalance.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Most general practitioners do not have a dermatologist on hand to check every pigmented mole a patient walks in with. On the HAM10000 dataset~\cite{tschandl2018ham10000}, three of the seven lesion types---melanoma (\texttt{mel}), basal cell carcinoma (\texttt{bcc}), and actinic keratosis (\texttt{akiec})---are high-concern because missing them puts the patient at real risk. At the same time, sending every harmless nevus to a specialist would swamp the clinic. To make matters harder, patient age, sex, or body site are often missing at intake, and local clinics run on ordinary CPU computers.
+
+This project is strictly an educational prototype for AI4003 Applied Machine Learning, not a medical device. It is meant to act as a first-pass filter that gives one of three outputs: \textbf{REFERRED} when it predicts \texttt{mel}, \texttt{bcc}, or \texttt{akiec}; \textbf{DEFERRED} when its top confidence falls below a threshold $\tau$ (basically saying ``I am not sure, let a doctor check''); or \textbf{NOT REFERRED} when it is confident the spot is benign.
+
+To turn the six CEP requirements (R1--R6) into numbers we could actually test, we set clear targets before running experiments. For R1 (limited doctor time), we aimed to keep deferrals around 20\% (at most 25\%) while catching as many high-concern cases as possible. For R2 (missing cancer costs more), we tracked expected cost $\text{Cost}(r) = (r \cdot \text{FN} + \text{FP})/N$ across unknown cost ratios $r \in \{5, 10, 20, 50\}$ and checked whether class weighting improved Macro-F1. For R3 (knowing when unsure), we targeted an Expected Calibration Error (ECE) of 0.05 or lower on clean test images, with accuracy rising as unsure cases are deferred. For R4 and R5, the app had to handle blank or invalid metadata with zero crashes and run on a CPU under 1 second per lesion with a model file under 100~MB. Finally, for R6, we enforced zero \texttt{lesion\_id} overlap between splits, fitted all preprocessing on training data alone, and touched the test set once.
+
+\section{Related Work and Research Gap}
+We read 10 published papers on skin-lesion classification, imbalance, calibration, and dataset bias (summarized in Table~\ref{tab:lit_review}). Early studies like Esteva et al.~\cite{esteva2017dermatologist} and Haenssle et al.~\cite{haenssle2018man} showed that deep CNNs (Inception-v3 and Inception-v4) can match dermatologists on binary cancer detection. However, they mostly framed the task as binary melanoma vs.\ benign, which skips rarer classes like \texttt{df}, \texttt{vasc}, and \texttt{akiec}, and they did not check if predicted probabilities were calibrated. Tschandl et al.~\cite{tschandl2018ham10000,tschandl2019comparison} released HAM10000 and showed that ISIC~2018 challenge models work best alongside human readers, but the winning entries used huge multi-CNN ensembles that need GPUs and exceed 500~MB.
+
+\begin{table*}[t]
+\centering
+\caption{Comparison of 10 Peer-Reviewed Papers on Skin-Lesion Classification, Calibration, and Triage}
+\label{tab:lit_review}
+\scriptsize
+\begin{tabular}{p{2.3cm} p{2.7cm} p{2.3cm} p{2.0cm} p{2.5cm} p{3.6cm}}
+\toprule
+\textbf{Study} & \textbf{Method / Model} & \textbf{Data / Inputs} & \textbf{Split Method} & \textbf{Main Results} & \textbf{What Was Missing} \\
+\midrule
+Tschandl et al.~\cite{tschandl2018ham10000} & Dataset curation & HAM10000 (img + meta) & Lesion-grouped & Benchmark release & Warned that multi-image lesions leak if split naively. \\
+Esteva et al.~\cite{esteva2017dermatologist} & Inception-v3 CNN & 129k skin images & Clinic/patient split & 72.1\% acc; AUC 0.91--0.96 & Image-only; no calibration or deferral check. \\
+Haenssle et al.~\cite{haenssle2018man} & Inception-v4 vs.\ 58 MDs & Dermoscopy + meta (MD) & 100-img test set & AUC 0.86 vs.\ 0.79 (MD) & Binary setup ignores 7-class rare lesions. \\
+Tschandl et al.~\cite{tschandl2019comparison} & ISIC 2018 CNN ensembles & HAM10000 (img + meta) & Lesion-grouped & $>$85\% bal.\ acc (top) & Heavy ensembles ($>$500~MB, GPU-only). \\
+Pacheco \& Krohling~\cite{pacheco2020impact} & Metadata-CNN fusion & PAD-UFES-20, ISIC & 5-fold CV & +3--5\% bal.\ acc w/ meta & Breaks or degrades if metadata is missing. \\
+Bissoto et al.~\cite{bissoto2019constructing} & Shortcut / bias audit & ISIC / HAM10000 & Masked-lesion & $>$70\% AUC w/o lesion & CNNs cheat using rulers, ink, borders, hair. \\
+Combalia et al.~\cite{combalia2019bcn20000} & Weighted CE / Focal loss & BCN20000 (8 classes) & Lesion-grouped & Low Macro-F1 on \texttt{df}/\texttt{vasc} & Full inverse weights can destabilize training. \\
+Thomsen et al.~\cite{thomsen2020systematic} & Review of 51 ML papers & ISIC / HAM10000 & Split audit & Widespread leakage & Accuracy alone misleads; stress tests rare. \\
+Kiviniemi et al.~\cite{kiviniemi2022uncertainty} & MC Dropout, Temp.\ Scaling & ISIC / HAM10000 & Lesion-grouped & ECE $\sim$4\% (from $>$12\%) & Uncertainty not tied to referral cap or CPU. \\
+Geifman \& El-Yaniv~\cite{geifman2017selective} & SelectiveNet / Reject option & Image benchmarks & Standard split & Risk-coverage curves & Rarely tested on imbalanced clinical triage. \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Pacheco and Krohling~\cite{pacheco2020impact} found that fusing patient metadata with CNN features raises balanced accuracy by 3--5\%, though rigid fusion layers break when fields are blank. Meanwhile, Thomsen et al.~\cite{thomsen2020systematic} reviewed 51 dermatology ML papers and found widespread split leakage and a lack of stress testing. Bissoto et al.~\cite{bissoto2019constructing} even showed that CNNs can get over 70\% AUC when the lesion itself is blacked out, simply by reading rulers, ink marks, and dark borders. On class imbalance and uncertainty, Combalia et al.~\cite{combalia2019bcn20000} noted that full inverse-frequency weighting can make training unstable, while Kiviniemi et al.~\cite{kiviniemi2022uncertainty} showed temperature scaling brings ECE down near 4\% without tying it to a clinic's referral cap~\cite{geifman2017selective} or CPU budget.
+
+That leaves a clear gap: most papers chase accuracy with heavy GPU ensembles and either ignore missing metadata, skip calibration, or never test whether a single lightweight CPU model can keep referrals near 20\% under lighting shifts. So we asked three questions: (1) Under a strict \texttt{lesion\_id} split, does tempered class weighting ($p=0.5$) beat unweighted and full inverse weighting on Macro-F1 without hurting stability? (2) Can one ResNet-18 stay calibrated ($\text{ECE} \le 0.05$) and raise kept-set accuracy above 88\% at a $\sim$20\% deferral rate? (3) How much does lighting stress hurt calibration, and can the whole pipeline plus Grad-CAM run on CPU in under 1 second?
+
+\section{Dataset Audit and Problem Formulation}
+Before writing any training code, we audited \texttt{HAM10000\_metadata.csv} and checked every image on disk. There are 10,015 rows and 10,015 matching \texttt{.jpg} files, with zero duplicate \texttt{image\_id}s. However, there are only 7,470 unique \texttt{lesion\_id}s: 1,956 lesions were photographed more than once (1.34 images per lesion on average, up to 6). The classes are heavily imbalanced: \texttt{nv} makes up 6,705 images (67.0\%), followed by \texttt{mel} (1,113; 11.1\%), \texttt{bkl} (1,099; 11.0\%), \texttt{bcc} (514; 5.1\%), \texttt{akiec} (327; 3.3\%), \texttt{vasc} (142; 1.4\%), and \texttt{df} (115; 1.1\%). In the metadata, 57 rows are missing \texttt{age}, 57 list \texttt{sex} as \texttt{unknown}, and 234 list \texttt{localization} as \texttt{unknown}. Only 5,340 labels (53.3\%) were confirmed by histopathology; the rest come from follow-up (3,704), expert consensus (902), or confocal microscopy (69).
+
+Three data issues can easily make results look better than they really are. First, splitting randomly by image instead of \texttt{lesion\_id} leaks near-duplicate views of the same mole into both train and test. Second, because \texttt{nv} is 67\% of the data, a lazy model that predicts \texttt{nv} every time still scores 67\% accuracy while missing every cancer. Third, non-biopsy labels add noise to benign classes, and artifacts like hairs or dark lens borders can act as shortcuts.
+
+To prevent leakage, we grouped every split by \texttt{lesion\_id}. Our Task~B/C/D scripts used \texttt{GroupShuffleSplit} (6,412 train / 1,579 val / 2,024 test), and our final Task~E/F pipeline used a 70/15/15 grouped split (\texttt{seed=42}: 7,009 train across 5,229 lesions, 1,493 val across 1,120 lesions, and 1,513 test across 1,121 lesions). Python \texttt{assert} checks verified zero shared lesions across splits and confirmed all 7 classes appear in each part. Because accuracy alone hides rare-class errors, we evaluate Macro-F1, Balanced Accuracy, per-class Precision/Recall/F1, ECE, Referral Rate, High-Concern Referral Sensitivity, and Expected Cost.
+
+\section{System Design and Candidate Models}
+Fig.~\ref{fig:pipeline} shows how the pieces of our pipeline fit together. Any tabular preprocessing (\texttt{SimpleImputer(median)} + \texttt{StandardScaler} for \texttt{age}, and \texttt{SimpleImputer('missing')} + \texttt{OneHotEncoder(handle\_unknown='ignore')} for \texttt{sex} and \texttt{localization}) was fitted strictly on the training split so unseen categories or missing values never crash inference.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+    node distance=0.35cm and 0.35cm,
+    box/.style={rectangle, draw, rounded corners=2pt, align=center, font=\scriptsize, minimum height=0.65cm, fill=blue!5},
+    arr/.style={-{Stealth[scale=0.8]}, thick}
+]
+\node[box] (raw) {HAM10000\\(10,015 imgs + meta)};
+\node[box, right=of raw] (split) {Grouped Split\\(\texttt{lesion\_id}, 0 leak)};
+\node[box, right=of split] (prep) {Train-Only Prep\\(Resize, Norm, Impute)};
+\node[box, below=of prep] (train) {ResNet-18 Training\\(Tempered CE, $p=0.5$)};
+\node[box, left=of train] (cal) {Val Thresholding\\($\tau=0.65$, ECE check)};
+\node[box, left=of cal] (app) {CPU Triage App\\(3-Way + Grad-CAM)};
+
+\draw[arr] (raw) -- (split);
+\draw[arr] (split) -- (prep);
+\draw[arr] (prep) -- (train);
+\draw[arr] (train) -- (cal);
+\draw[arr] (cal) -- (app);
+\end{tikzpicture}
+\caption{Pipeline block diagram showing how data splitting, preprocessing, training, thresholding, and the CPU app connect.}
+\label{fig:pipeline}
+\end{figure}
+
+We built four candidate designs on the grouped splits: a metadata-only Random Forest (100 trees on age, sex, and site), an image-only ResNet-18 baseline (ImageNet-pretrained, 3 epochs with Adam at $\text{lr}=10^{-3}$), a multimodal fusion network (concatenating 512-d ResNet-18 features with one-hot/scaled metadata into a 128-unit MLP with 0.3 dropout), and our final tempered-weight ResNet-18 (5 epochs, AdamW at $\text{lr}=3\times 10^{-4}$, weight decay $10^{-4}$, random horizontal flip, and mild color jitter).
+
+Looking at the learning curves in Fig.~\ref{fig:learning_curves}, the baseline ResNet-18 training accuracy climbed from 70.40\% in Epoch~1 to 77.25\% in Epoch~3, while validation accuracy flattened out between Epoch~2 (76.38\%) and Epoch~3 (76.44\%) and validation loss crept back up from 0.6524 to 0.7188. That told us mild overfitting starts around Epoch~3, so we relied on validation-based checkpoint selection rather than training longer.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/learning_curves.png}
+\caption{Training vs.\ validation accuracy and loss for the ResNet-18 baseline. Validation loss ticks up at Epoch~3.}
+\label{fig:learning_curves}
+\end{figure}
+
+\section{Novel Contribution: Tempered Class Weighting}
+Since full inverse-frequency weights can destabilize short training runs~\cite{combalia2019bcn20000}, we tested a tempered weighting rule $w_c = \left(\frac{N}{K \cdot n_c}\right)^p$ where $N$ is training count, $K=7$, and $n_c$ is the class count. We ran an ablation on $p \in \{0.0, 0.5, 1.0\}$ across two seeds (42 and 123) for 2 epochs on the exact same Task~B/C split (Table~\ref{tab:ablation}).
+
+\begin{table}[h]
+\centering
+\caption{Class Weighting Ablation (Mean over Seeds 42 \& 123, Val Set)}
+\label{tab:ablation}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Variant} & \textbf{Mean Val Acc} & \textbf{Macro-F1} & \textbf{Weighted-F1} \\
+\midrule
+Unweighted ($p=0.0$) & \textbf{74.00\%} & 0.3607 & \textbf{0.7146} \\
+Tempered ($p=0.5$) & 67.73\% & \textbf{0.3969} & 0.6920 \\
+Full Inverse ($p=1.0$) & 56.40\% & 0.3240 & 0.6084 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Full inverse weights ($p=1.0$) did not work well at all in our 2-epoch test: accuracy dropped to 56.40\% and Macro-F1 even fell to 0.3240 because huge weights on \texttt{df} and \texttt{vasc} threw off the gradients. Tempered weighting ($p=0.5$) gave up 6.27\% accuracy in that short run, but it lifted Macro-F1 from 0.3607 to 0.3969. When we trained the $p=0.5$ setup for 5 epochs with AdamW and light augmentation to create our locked checkpoint (\texttt{resnet18\_ham10000.pt}), both overall accuracy (79.84\%) and Macro-F1 (0.6122) came out strong.
+
+\section{Experimental Results}
+On the 1,513-image held-out test set, our locked ResNet-18 gets \textbf{79.84\%} accuracy (79.91\% in the Task~E script), \textbf{0.6122} Macro-F1, and \textbf{63.03\%} Balanced Accuracy. Table~\ref{tab:per_class} and Fig.~\ref{fig:cm} break down the 7 classes. It handles \texttt{nv} (0.9028 F1), \texttt{bcc} (0.7210 F1, 87.5\% recall), and \texttt{vasc} (0.6667 F1, 80.0\% recall) pretty well, while \texttt{akiec} (31.3\% recall) and \texttt{mel} (42.4\% recall) are much tougher.
+
+\begin{table}[h]
+\centering
+\caption{Per-Class Test Set Metrics for Locked ResNet-18 ($N=1,513$)}
+\label{tab:per_class}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Class} & \textbf{Precision} & \textbf{Recall} & \textbf{F1-Score} & \textbf{Support} \\
+\midrule
+\texttt{akiec} (High) & 0.5000 & 0.3125 & 0.3846 & 48 \\
+\texttt{bcc} (High)   & 0.6131 & 0.8750 & 0.7210 & 96 \\
+\texttt{mel} (High)   & 0.6293 & 0.4244 & 0.5069 & 172 \\
+\texttt{bkl} (Benign) & 0.5769 & 0.7101 & 0.6366 & 169 \\
+\texttt{df} (Benign)  & 0.5833 & 0.3889 & 0.4667 & 18 \\
+\texttt{nv} (Benign)  & 0.9046 & 0.9010 & 0.9028 & 1,000 \\
+\texttt{vasc} (Benign)& 0.5714 & 0.8000 & 0.6667 & 10 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.88\linewidth]{figures/fig_confusion_matrix.png}
+\caption{Normalized test confusion matrix (raw counts in parentheses) for the locked ResNet-18.}
+\label{fig:cm}
+\end{figure}
+
+Even without temperature scaling, the model's confidence scores lined up well with actual accuracy: \textbf{Val ECE = 0.0516} and \textbf{Test ECE = 0.0368}, beating our 0.05 target. Picking $\tau = 0.65$ on the validation set to target roughly 20\% deferrals produced a \textbf{20.22\%} deferral rate on test data, bumped kept-set accuracy up to \textbf{88.07\%}, and raised high-concern referral sensitivity from 62.66\% (no deferral) to \textbf{78.80\%} (Table~\ref{tab:referral_cost}, Fig.~\ref{fig:cal_ref}). Across every cost ratio $r \in \{5, 10, 20, 50\}$, deferring at $\tau=0.65$ beats no deferral---for instance, at $r=20$, expected cost drops from 1.6160 down to 1.0297.
+
+\begin{table}[h]
+\centering
+\caption{Selective Triage Operating Points & Expected Cost $\text{Cost}(r) = (r\cdot\text{FN}+\text{FP})/N$ on Test Set}
+\label{tab:referral_cost}
+\scriptsize
+\begin{tabular}{ccccccc}
+\toprule
+\textbf{$\tau$} & \textbf{Defer} & \textbf{Total Refer} & \textbf{HC Sens.} & \textbf{Kept Acc} & \textbf{Cost(10)} & \textbf{Cost(20)} \\
+\midrule
+0.00 & 0.00\% & 18.70\% & 62.66\% & 79.84\% & 0.8361 & 1.6160 \\
+0.50 & 7.87\% & 23.33\% & 70.25\% & 83.72\% & 0.7079 & 1.3291 \\
+0.60 & 16.26\% & 28.22\% & 75.63\% & 86.58\% & 0.6332 & 1.1421 \\
+\textbf{0.65} & \textbf{20.22\%} & \textbf{30.87\%} & \textbf{78.80\%} & \textbf{88.07\%} & \textbf{0.5869} & \textbf{1.0297} \\
+0.70 & 24.79\% & 34.24\% & 81.33\% & 89.46\% & 0.5625 & 0.9524 \\
+0.80 & 34.30\% & 41.37\% & 85.13\% & 91.45\% & 0.5466 & 0.8572 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_calibration_referral.png}
+\caption{Left: Test reliability diagram (ECE = 0.0368). Right: Kept-set accuracy and high-concern sensitivity vs.\ deferral rate.}
+\label{fig:cal_ref}
+\end{figure}
+
+When we stressed the test images with heavy brightness ($\pm 0.5$) and contrast ($\pm 0.4$) shifts, accuracy fell from 79.91\% to \textbf{73.43\%} and ECE climbed from 0.0368 to \textbf{0.0622}. So poor lighting clearly hurts both accuracy and confidence reliability. On the systems side, our 11.18M-parameter model is \textbf{42.73~MiB} ($\le 100$~MB), ignores missing metadata with \textbf{0\% crashes}, and runs in \textbf{14.18~ms} per lesion on CPU (about \textbf{194~ms} total in Streamlit including Grad-CAM, well under 1~s). Compared to ISIC~2018 multi-CNN ensembles~\cite{tschandl2019comparison} ($>85\%$ balanced accuracy on GPUs), our single ResNet-18 trades a few points of accuracy to fit on a clinic CPU with calibrated deferral.
+
+\section{Discussion, Error Analysis & Interdependence}
+Looking at the confusion matrix (Fig.~\ref{fig:cm}), two mix-ups happen most often: \texttt{mel} gets mistaken for \texttt{nv} (61/172 = 35.5\%) or \texttt{bkl} (31/172 = 18.0\%), and \texttt{akiec} gets confused with \texttt{bkl} (17/48 = 35.4\%) or \texttt{bcc} (10/48 = 20.8\%). Fig.~\ref{fig:gradcam} shows Grad-CAM heatmaps for 3 correct and 3 wrong test predictions. On the correct \texttt{mel}, \texttt{bcc}, and \texttt{nv} examples, the red heatmap sits on the lesion pigment rather than the hairs or dark corners. On the mistakes, \texttt{akiec}$\rightarrow$\texttt{bcc} (55.9\%) and \texttt{bcc}$\rightarrow$\texttt{bkl} (44.9\%) both fall under 0.65 confidence and get deferred to a doctor anyway, whereas \texttt{mel}$\rightarrow$\texttt{nv} (74.6\%) is a confident miss. Of course, Grad-CAM only shows where the network looked---it does not prove the model reasoned like a dermatologist or rule out subtle color shortcuts.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig_gradcam_examples.png}
+\caption{Grad-CAM heatmaps on 3 correct (top) and 3 wrong (bottom) test predictions.}
+\label{fig:gradcam}
+\end{figure}
+
+In Task~F, we also ran ``one mistake spoils everything'' checks to see how pipeline steps depend on each other. Passing unnormalized $[0,1]$ image tensors instead of ImageNet-normalized ones shifted predicted probabilities by \texttt{max\_diff = 0.3433}, which would break the $\tau=0.65$ cutoff. Similarly, splitting by image instead of \texttt{lesion\_id} or fitting scalers on the whole dataset would invalidate test metrics.
+
+Everything involves trade-offs here. Raising $\tau$ from 0.50 to 0.80 pushes high-concern sensitivity from 70.25\% to 85.13\%, but nearly doubles total referrals from 23.33\% to 41.37\%. Tempered weights ($p=0.5$) improve Macro-F1 over unweighted training without the collapse we saw at $p=1.0$. And locking the final model to image-only inputs gives up the small metadata bump from~\cite{pacheco2020impact} in exchange for zero failures when patient details are blank.
+
+\section{Responsible AI, Limitations & Conclusion}
+HAM10000 was collected mostly in Vienna and Queensland, so it skews heavily toward lighter skin tones; we cannot claim this model works equally well on darker skin. Also, 46.7\% of the dataset lacks biopsy confirmation. This tool must never be used on real patients, non-dermoscopic phone photos, or badly lit images (where ECE degrades to 0.0622).
+
+Along the way, we ran into three practical headaches and fixed them: (1) full inverse class weights destabilized 2-epoch training, so we switched to $p=0.5$ tempered weights; (2) 1,956 multi-image lesions risked data leakage, so we grouped splits by \texttt{lesion\_id} with \texttt{assert} checks; and (3) bad uploads or blank metadata could crash the UI, so we added \texttt{PIL.Image.verify()} checks and optional metadata handling in Streamlit. Overall, we recommend the locked \texttt{resnet18\_ham10000.pt} checkpoint (42.73~MiB) paired with $\tau=0.65$ deferral and Grad-CAM as a fast, CPU-friendly educational triage prototype.
+
+\textit{Academic Honesty Disclosure:} We used standard Python libraries (PyTorch, torchvision, scikit-learn, Streamlit) and AI coding assistance for boilerplate code and formatting; all splits, training runs, and checks were run and verified by us.
+
+\begin{thebibliography}{10}
+\bibitem{tschandl2018ham10000} P. Tschandl, C. Rosendahl, and H. Kittler, ``The HAM10000 dataset, a large collection of multi-source dermatoscopic images of common pigmented skin lesions,'' \emph{Scientific Data}, vol. 5, p. 180161, 2018.
+\bibitem{esteva2017dermatologist} A. Esteva et al., ``Dermatologist-level classification of skin cancer with deep neural networks,'' \emph{Nature}, vol. 542, pp. 115--118, 2017.
+\bibitem{haenssle2018man} H. A. Haenssle et al., ``Man against machine: diagnostic performance of a deep learning convolutional neural network for dermoscopic melanoma recognition,'' \emph{Annals of Oncology}, vol. 29, no. 8, pp. 1836--1842, 2018.
+\bibitem{tschandl2019comparison} P. Tschandl et al., ``Comparison of the accuracy of human readers versus machine-learning algorithms for pigmented skin lesion classification,'' \emph{JAMA Dermatology}, 2019.
+\bibitem{pacheco2020impact} A. G. C. Pacheco and R. A. Krohling, ``The impact of patient clinical information on automated skin cancer detection,'' \emph{Computers in Biology and Medicine}, vol. 116, p. 103545, 2020.
+\bibitem{bissoto2019constructing} A. Bissoto, M. Fornaciali, E. Valle, and S. Avila, ``(De)Constructing bias on skin lesion datasets,'' in \emph{Proc. IEEE/CVF CVPR Workshops}, 2019.
+\bibitem{combalia2019bcn20000} M. Combalia et al., ``BCN20000: Dermoscopic lesions in the wild,'' \emph{arXiv preprint arXiv:1908.02288}, 2019.
+\bibitem{thomsen2020systematic} K. Thomsen et al., ``Systematic review of machine learning for skin lesion classification,'' \emph{JAMA Dermatology}, 2020.
+\bibitem{kiviniemi2022uncertainty} T. Kiviniemi et al., ``Uncertainty estimation and calibration in dermoscopic skin lesion classification,'' \emph{Medical Image Analysis}, 2022.
+\bibitem{geifman2017selective} Y. Geifman and R. El-Yaniv, ``Selective classification for deep neural networks,'' in \emph{Advances in Neural Information Processing Systems (NeurIPS)}, 2017.
+\end{thebibliography}
+
+\end{document}

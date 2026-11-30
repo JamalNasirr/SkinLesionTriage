@@ -1,0 +1,16 @@
+=== Task D Ablation Summary (Accuracy & F1 Scores) ===
+
+Variant: baseline_unweighted
+  Mean Val Accuracy : 74.00%
+  Mean Macro F1     : 0.3607
+  Mean Weighted F1  : 0.7146
+
+Variant: ablated_sqrt_weights
+  Mean Val Accuracy : 67.73%
+  Mean Macro F1     : 0.3969
+  Mean Weighted F1  : 0.6920
+
+Variant: novel_full_class_weights
+  Mean Val Accuracy : 56.40%
+  Mean Macro F1     : 0.3240
+  Mean Weighted F1  : 0.6084

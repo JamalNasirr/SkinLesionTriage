@@ -1,0 +1,15 @@
+TASK E SUMMARY: CALIBRATION, REFERRAL & STRESS TEST (REAL HAM10000)
+Device: cuda
+Splits (grouped): train=7009, val=1493, test=1513
+Val ECE: 0.0516 | Test ECE: 0.0368 | Stress ECE: 0.0622
+Val Threshold: 0.65 | Val Refer: 20.36% | Val Kept Acc: 87.13%
+Test Full Acc: 79.91% | Test Refer: 20.22% | Test Kept Acc: 88.07%
+Stress Test Full Acc: 73.43%
+
+Test Referral Curve (Threshold | Referral Rate | Kept Acc):
+  thresh=0.30 -> refer=0.13%, kept_acc=80.01%
+  thresh=0.40 -> refer=2.64%, kept_acc=81.53%
+  thresh=0.50 -> refer=7.87%, kept_acc=83.72%
+  thresh=0.60 -> refer=16.26%, kept_acc=86.58%
+  thresh=0.70 -> refer=24.85%, kept_acc=89.45%
+  thresh=0.80 -> refer=34.30%, kept_acc=91.45%
