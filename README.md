@@ -64,7 +64,6 @@ SkinLesionTriage/
 │   └── novel_weighted_model.pth
 ├── reports/
 │   ├── AI4003_CEP_Project_Report.pdf  # Final IEEE conference paper (4-page PDF)
-│   ├── VIVA_AND_PRESENTATION_GUIDE.md # Detailed study guide & viva answers
 │   └── figures/                 # Learning curves & evaluation plots
 ├── report_overleaf/             # Full LaTeX source ready for Overleaf upload
 ├── scripts/
