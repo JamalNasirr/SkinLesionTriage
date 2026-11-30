@@ -6,7 +6,7 @@
 
 An educational machine-learning screening and triage prototype for pigmented skin lesions evaluated on the **HAM10000** dataset (10,015 images, 7,470 unique physical lesions).
 
-Developed as part of the **AI4003 Applied Machine Learning (Complex Engineering Problem)** course at the Department of Artificial Intelligence, National University of Computer and Emerging Sciences (FAST-NUCES), Islamabad.
+Developed as part of the **AI4003 Applied Machine Learning (Complex Engineering Problem)** course at the Department of Electrical Engineering, National University of Computer and Emerging Sciences (FAST-NUCES), Islamabad.
 
 ---
 
@@ -129,7 +129,6 @@ Open [http://localhost:8501](http://localhost:8501) in your browser, upload any 
 ## 📄 Final Report & Documentation
 * **Compiled PDF Paper:** [reports/AI4003_CEP_Project_Report.pdf](reports/AI4003_CEP_Project_Report.pdf)
 * **LaTeX Source (Overleaf):** [report_overleaf/main.tex](report_overleaf/main.tex)
-* **Viva & Presentation Guide:** [reports/VIVA_AND_PRESENTATION_GUIDE.md](reports/VIVA_AND_PRESENTATION_GUIDE.md)
 
 ---
 
@@ -137,4 +136,4 @@ Open [http://localhost:8501](http://localhost:8501) in your browser, upload any 
 * **Jamal Nasir** (Roll No: 23i-6196)
 * **Shahzeb Niaz** (Roll No: 22i-2152)
 
-*Department of Artificial Intelligence, FAST-NUCES, Islamabad*
+*Department of Electrical Engineering, FAST-NUCES, Islamabad*
